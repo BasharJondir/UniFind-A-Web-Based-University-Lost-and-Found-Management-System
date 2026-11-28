@@ -141,7 +141,7 @@ Since the mid-term MVP assessment, UniFind has transitioned from a basic unauthe
 | **Interactive API Docs (Swagger UI)** | `https://2230470.vercel.app/docs` | Live OpenAPI documentation and endpoint testing harness. |
 | **Alternative API Docs (ReDoc)** | `https://2230470.vercel.app/redoc` | Structured technical API reference documentation. |
 | **GitHub Repository** | `https://github.com/BasharJondir/UniFind-A-Web-Based-University-Lost-and-Found-Management-System` | Complete codebase, commit history, issues, and pull requests. |
-| **Video Demonstration** | *(Added in PDF Appendix)* | 5–8 minute video walkthrough of authentication, catalog, and admin panel. |
+| **Video Demonstration** | *https://youtu.be/H0aaswdkxyg?si=-GX-ZCIangEenChQ* | 5–8 minute video walkthrough of authentication, catalog, and admin panel. |
 
 ---
 
