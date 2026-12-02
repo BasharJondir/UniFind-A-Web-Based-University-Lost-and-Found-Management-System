@@ -87,23 +87,57 @@ def test_protected_routes_reject_missing_token(client: TestClient):
 
 def test_refresh_token_and_logout_revocation(client: TestClient):
     """Test refresh token exchange and session termination on logout."""
-    # 1. Login to get cookies
+    # 1. Login to get access token and cookies
     login_res = client.post(
         "/api/auth/login",
         json={"email": "student@univ.edu", "password": "Pass123!"},
     )
     assert login_res.status_code == 200
+    access_token = login_res.json()["access_token"]
     cookies = login_res.cookies
+    headers = {"Authorization": f"Bearer {access_token}"}
+
+    # Verify access token works before logout
+    assert client.get("/api/users/me", headers=headers).status_code == 200
 
     # 2. Use refresh endpoint to obtain new access token
     refresh_res = client.post("/api/auth/refresh", cookies=cookies)
     assert refresh_res.status_code == 200
-    assert "access_token" in refresh_res.json()
+    refreshed_token = refresh_res.json()["access_token"]
 
     # 3. Logout to revoke session
-    logout_res = client.post("/api/auth/logout", cookies=cookies)
+    logout_res = client.post("/api/auth/logout", cookies=cookies, headers=headers)
     assert logout_res.status_code == 200
 
     # 4. Attempting to refresh with the revoked session must fail (401)
     revoked_refresh = client.post("/api/auth/refresh", cookies=cookies)
     assert revoked_refresh.status_code == 401
+
+    # 5. Old access tokens (initial and refreshed) must also be rejected after logout (401)
+    assert client.get("/api/users/me", headers=headers).status_code == 401
+    assert (
+        client.get("/api/users/me", headers={"Authorization": f"Bearer {refreshed_token}"}).status_code
+        == 401
+    )
+
+
+def test_logout_with_bearer_header_only_clears_session(client: TestClient):
+    """Verify logout using only Authorization Bearer header invalidates the session."""
+    login_res = client.post(
+        "/api/auth/login",
+        json={"email": "admin@univ.edu", "password": "Pass123!"},
+    )
+    assert login_res.status_code == 200
+    access_token = login_res.json()["access_token"]
+    headers = {"Authorization": f"Bearer {access_token}"}
+
+    # Protected admin endpoint works before logout
+    assert client.get("/api/admin/stats", headers=headers).status_code == 200
+
+    # Logout without sending cookies (header-only)
+    logout_res = client.post("/api/auth/logout", headers=headers)
+    assert logout_res.status_code == 200
+
+    # Protected admin & user endpoints must immediately reject the token (401)
+    assert client.get("/api/users/me", headers=headers).status_code == 401
+    assert client.get("/api/admin/stats", headers=headers).status_code == 401

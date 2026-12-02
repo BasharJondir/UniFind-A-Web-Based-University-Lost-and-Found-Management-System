@@ -190,6 +190,19 @@ def get_user_session(token_hash: str) -> Optional[Dict[str, Any]]:
         return d
 
 
+def get_user_session_by_id(session_id: str) -> Optional[Dict[str, Any]]:
+    """Retrieve session record by session ID."""
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute("SELECT * FROM user_sessions WHERE id = ?", (session_id,))
+        row = cursor.fetchone()
+        if not row:
+            return None
+        d = dict(row)
+        d["is_revoked"] = bool(d.get("is_revoked", False))
+        return d
+
+
 def revoke_user_session(token_hash: str) -> bool:
     """Mark a refresh token session as revoked (logout)."""
     with get_connection() as conn:
@@ -197,6 +210,18 @@ def revoke_user_session(token_hash: str) -> bool:
         cursor.execute(
             "UPDATE user_sessions SET is_revoked = TRUE WHERE token_hash = ?",
             (token_hash,),
+        )
+        conn.commit()
+        return cursor.rowcount > 0
+
+
+def revoke_user_session_by_id(session_id: str) -> bool:
+    """Mark a session as revoked by its session ID (logout)."""
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            "UPDATE user_sessions SET is_revoked = TRUE WHERE id = ?",
+            (session_id,),
         )
         conn.commit()
         return cursor.rowcount > 0

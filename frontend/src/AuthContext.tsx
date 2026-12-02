@@ -26,11 +26,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
 
-  // Synchronize onAuthFailure to clear user state
+  // Synchronize onAuthFailure and cross-tab logout events to clear user state
   useEffect(() => {
     setOnAuthFailure(() => {
       setUser(null);
     });
+
+    const handleStorage = (event: StorageEvent) => {
+      if (event.key === "unifind_logout_at") {
+        setAccessToken(null);
+        setUser(null);
+      }
+    };
+    window.addEventListener("storage", handleStorage);
+    return () => window.removeEventListener("storage", handleStorage);
   }, []);
 
   // Restore session on initial page load
@@ -76,10 +85,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const logout = async () => {
+    // Clear UI session immediately so protected views disappear without waiting on network
+    setUser(null);
+    setAccessToken(null);
+    try {
+      localStorage.setItem("unifind_logout_at", String(Date.now()));
+    } catch {
+      // Ignore storage quota/privacy mode errors
+    }
     try {
       await logoutApi();
-    } finally {
-      setUser(null);
+    } catch {
+      // Ignore network errors during logout; client state is already cleared
     }
   };
 

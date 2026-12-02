@@ -81,10 +81,12 @@ async function request<T>(
         }
       }
     } catch {
-      // Refresh failed; clear auth
-      setAccessToken(null);
-      if (onAuthFailureCallback) onAuthFailureCallback();
+      // Network error while refreshing; fall through to clear auth
     }
+
+    // Refresh failed or returned 401/403; clear client session immediately
+    setAccessToken(null);
+    if (onAuthFailureCallback) onAuthFailureCallback();
   }
 
   let data: any = null;
@@ -129,11 +131,28 @@ export async function refreshApi(): Promise<{ access_token: string }> {
 }
 
 export async function logoutApi(): Promise<{ message: string }> {
-  try {
-    return await request<{ message: string }>("POST", "/api/auth/logout");
-  } finally {
-    setAccessToken(null);
+  const token = getAccessToken();
+  // Clear client token immediately so no subsequent request uses it while logout is in-flight
+  setAccessToken(null);
+
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+  };
+  if (token) {
+    headers["Authorization"] = `Bearer ${token}`;
   }
+
+  const res = await fetch("/api/auth/logout", {
+    method: "POST",
+    headers,
+    credentials: "same-origin",
+    keepalive: true,
+  });
+
+  if (!res.ok) {
+    return { message: "Logged out locally." };
+  }
+  return res.json();
 }
 
 export async function fetchMeApi(): Promise<User> {

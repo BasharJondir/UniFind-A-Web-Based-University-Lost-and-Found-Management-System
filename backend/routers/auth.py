@@ -98,6 +98,16 @@ def get_current_user(authorization: Optional[str] = Header(None)) -> dict:
             detail="Your account has been suspended by an administrator.",
         )
 
+    session_id = payload.get("sid")
+    if session_id:
+        session = crud.get_user_session_by_id(session_id)
+        if not session or session.get("is_revoked"):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Session has been logged out or revoked. Please log in again.",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+
     return user
 
 
@@ -114,6 +124,12 @@ def get_optional_current_user(authorization: Optional[str] = Header(None)) -> Op
     user_id = payload.get("sub")
     if not user_id:
         return None
+
+    session_id = payload.get("sid")
+    if session_id:
+        session = crud.get_user_session_by_id(session_id)
+        if not session or session.get("is_revoked"):
+            return None
 
     user = crud.get_user_by_id(user_id)
     if not user or user.get("is_banned"):
@@ -186,22 +202,27 @@ def login(login_data: UserLogin, response: Response):
             detail="Invalid email or password.",
         )
 
-    # 1. Generate 15-min Access Token
-    access_token = create_access_token(
-        data={"sub": user["id"], "email": user["email"], "role": user["role"]}
-    )
-
-    # 2. Generate Refresh Token & store SHA-256 hash in DB
+    # 1. Generate Refresh Token & store SHA-256 hash in DB first so we can bind session ID (sid)
     raw_refresh_token = generate_refresh_token()
     token_hash = hash_token(raw_refresh_token)
     expires_at = (
         datetime.now(timezone.utc) + timedelta(days=REFRESH_TOKEN_EXPIRE_DAYS)
     ).isoformat()
 
-    crud.create_user_session(
+    session_record = crud.create_user_session(
         user_id=user["id"],
         token_hash=token_hash,
         expires_at=expires_at,
+    )
+
+    # 2. Generate 15-min Access Token bound to this session ID
+    access_token = create_access_token(
+        data={
+            "sub": user["id"],
+            "email": user["email"],
+            "role": user["role"],
+            "sid": session_record["id"],
+        }
     )
 
     # 3. Set secure HttpOnly cookie
@@ -265,8 +286,13 @@ def refresh_token(
             detail="Session has been revoked. Please log in again.",
         )
 
-    # Check expiration
-    expires_at_dt = datetime.fromisoformat(session["expires_at"])
+    # Check expiration (handles both SQLite ISO strings and PostgreSQL datetime objects)
+    expires_at_val = session["expires_at"]
+    expires_at_dt = (
+        datetime.fromisoformat(expires_at_val)
+        if isinstance(expires_at_val, str)
+        else expires_at_val
+    )
     now_dt = datetime.now(timezone.utc)
     # Ensure timezone awareness for comparison
     if expires_at_dt.tzinfo is None:
@@ -285,9 +311,14 @@ def refresh_token(
             detail="User account is inactive or suspended.",
         )
 
-    # Issue a new 15-minute access token
+    # Issue a new 15-minute access token bound to this active session
     new_access_token = create_access_token(
-        data={"sub": user["id"], "email": user["email"], "role": user["role"]}
+        data={
+            "sub": user["id"],
+            "email": user["email"],
+            "role": user["role"],
+            "sid": session["id"],
+        }
     )
 
     return {
@@ -304,9 +335,11 @@ def logout(
     request: Request,
     response: Response,
     body: Optional[RefreshTokenRequest] = None,
+    authorization: Optional[str] = Header(None),
 ):
     """
-    Logout: Marks the refresh token as revoked in the database and deletes the cookie.
+    Logout: Marks the active session (by refresh token and/or access token sid)
+    as revoked in the database and deletes the cookie.
     """
     raw_token = request.cookies.get("refresh_token")
     if not raw_token and body and body.refresh_token:
@@ -316,7 +349,13 @@ def logout(
         token_hash = hash_token(raw_token)
         crud.revoke_user_session(token_hash)
 
-    response.delete_cookie(key="refresh_token", path="/api/auth")
+    if authorization and authorization.startswith("Bearer "):
+        token = authorization.split(" ")[1]
+        payload = decode_access_token(token)
+        if payload and payload.get("sid"):
+            crud.revoke_user_session_by_id(payload["sid"])
+
+    response.delete_cookie(key="refresh_token", path="/api/auth", samesite="lax", httponly=True)
     return {"message": "Logged out successfully. Session revoked."}
 
 
